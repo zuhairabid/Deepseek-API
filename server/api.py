@@ -21,6 +21,7 @@ RATE_LIMIT_PER_MINUTE); /healthz is exempt.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 
@@ -82,7 +83,13 @@ def get_client() -> DeepSeekClient:
     return _client
 
 
+log = logging.getLogger("uvicorn.error")
+
+
 def _error(message: str, status: int = 500, err_type: str = "server_error"):
+    if status >= 500:
+        # print the cause (and traceback) here too: some clients only show "500"
+        log.error(message, exc_info=True)
     return JSONResponse(
         status_code=status,
         content={"error": {"message": message, "type": err_type}},
@@ -123,6 +130,8 @@ async def chat_completions(req: ChatCompletionRequest):
     model_type = None if req.conversation_id else resolve_model_type(req.model)
     prompt = messages_to_prompt(req.messages, req.tools, req.tool_choice)
     use_tools = bool(req.tools) and req.tool_choice != "none"
+    log.info("request: %d messages, %d tools, prompt %d characters",
+             len(req.messages), len(req.tools or []), len(prompt))
 
     try:
         # Off the event loop: get_client() uses Playwright's sync API, which
