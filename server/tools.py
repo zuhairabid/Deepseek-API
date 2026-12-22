@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import uuid
 from collections import Counter
@@ -24,8 +25,8 @@ Available tools:
 
 # The web chat rejects very long input, so for large tool sets only the tools
 # that match the conversation are described in full (simple keyword retrieval).
-FULL_SCHEMA_LIMIT = 30_000   # characters of tool JSON sent unshortened
-TOP_TOOLS = 20
+FULL_SCHEMA_LIMIT = int(os.getenv("TOOL_SCHEMA_CHARS", "30000"))  # full tool JSON
+TOP_TOOLS = int(os.getenv("TOP_TOOLS", "20"))
 
 
 def _functions(tools) -> list:
