@@ -282,7 +282,26 @@ class _Stream:
             "POST", COMPLETION_PATH, json=body, headers=headers
         ) as resp:
             resp.raise_for_status()
-            yield from _parse_sse(resp.iter_lines(), meta)
+            # Keep the start of the raw body: a refusal (e.g. prompt too long)
+            # arrives with HTTP 200 and no text, which looks like a blank reply.
+            raw: list = []
+
+            def lines():
+                for line in resp.iter_lines():
+                    if line and sum(map(len, raw)) < 1500:
+                        raw.append(line[:1500])
+                    yield line
+
+            empty = True
+            for kind, text in _parse_sse(lines(), meta):
+                if kind == RESPONSE and text:
+                    empty = False
+                yield kind, text
+            if empty:
+                raise RuntimeError(
+                    "DeepSeek returned no reply text. Raw response: "
+                    + (" | ".join(raw) or "(nothing)")
+                )
         if meta.get("message_id") is not None:
             self._message_id = meta["message_id"]
 
