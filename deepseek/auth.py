@@ -203,6 +203,41 @@ def login(
         return session
 
 
+def import_firefox(firefox_profile, profile_dir: Path = DEFAULT_PROFILE_DIR) -> Session:
+    """Copy your DeepSeek login from a Firefox profile into the Playwright
+    profile, so later headless refreshes work as usual. The window is visible
+    in case the human-check appears."""
+    from .firefox import read_login
+
+    cookies, user_token = read_login(firefox_profile)
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        try:
+            context = p.chromium.launch_persistent_context(
+                str(profile_dir), headless=False, channel="chrome", args=LAUNCH_ARGS,
+            )
+        except Exception:
+            context = p.chromium.launch_persistent_context(
+                str(profile_dir), headless=False, args=LAUNCH_ARGS,
+            )
+        try:
+            context.add_cookies(cookies)
+            page = context.pages[0] if context.pages else context.new_page()
+            _safe_goto(page, CHAT_URL)
+            page.evaluate("t => localStorage.setItem('userToken', t)", user_token)
+            _safe_goto(page, CHAT_URL)
+            page.wait_for_timeout(5000)  # the app removes a token it rejects
+            session = _capture_from_context(context, page)
+        finally:
+            context.close()
+
+    if session is None:
+        raise RuntimeError("DeepSeek did not accept the Firefox login. Sign in "
+                           "again in Firefox, or run `python -m deepseek.auth`.")
+    session.save()
+    return session
+
+
 def _headless_refresh(profile_dir: Path) -> Optional[Session]:
     """Try to capture a token headlessly from the persistent profile. Returns a
     saved Session if the profile is still signed in, else None. Never opens a
@@ -265,5 +300,12 @@ def get_session(
 
 
 if __name__ == "__main__":
-    s = login()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Sign in to DeepSeek.")
+    parser.add_argument("--firefox-profile", metavar="PATH",
+                        help="import the login from a Firefox profile folder "
+                             "(or its cookies.sqlite) instead of signing in")
+    args = parser.parse_args()
+    s = import_firefox(args.firefox_profile) if args.firefox_profile else login()
     print(f"[auth] captured token {s.token[:10]}... ({len(s.cookies)} cookies)")

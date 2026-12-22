@@ -193,6 +193,9 @@ docker run --rm -p 127.0.0.1:8000:8000 -v "$(pwd)/session:/app/session" deepseek
 
 ```bash
 python -m deepseek.auth          # sign in and save the session
+
+# or reuse a login you already have in Firefox (path: about:profiles -> Root Directory)
+python -m deepseek.auth --firefox-profile ~/.mozilla/firefox/XXXX.default-release
 ```
 
 ---
