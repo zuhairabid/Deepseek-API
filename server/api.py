@@ -21,7 +21,9 @@ RATE_LIMIT_PER_MINUTE); /healthz is exempt.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 import time
 
@@ -144,6 +146,13 @@ async def chat_completions(req: ChatCompletionRequest):
     model_type = None if req.conversation_id else resolve_model_type(req.model)
     prompt = messages_to_prompt(req.messages, req.tools, req.tool_choice)
     use_tools = bool(req.tools) and req.tool_choice != "none"
+    # debugging aid: save what the client sent and what went to DeepSeek
+    dump = os.getenv("DUMP_REQUEST")
+    if dump and req.tools:
+        with open(dump, "w", encoding="utf-8") as f:
+            json.dump({"messages": [m.model_dump(exclude_none=True) for m in req.messages],
+                       "tools": req.tools, "prompt_sent": prompt}, f,
+                      indent=2, ensure_ascii=False)
     log.info("request: %d messages, %d tools, prompt %d characters",
              len(req.messages), len(req.tools or []), len(prompt))
 
