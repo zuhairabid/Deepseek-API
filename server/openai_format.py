@@ -15,6 +15,7 @@ from typing import Iterable, List
 
 from deepseek.client import RESPONSE, THINK
 
+from .memory import memory_prompt
 from .schemas import ChatMessage
 from .tools import format_call, parse_tool_calls, tool_instructions
 
@@ -86,6 +87,9 @@ def messages_to_prompt(messages: List[ChatMessage], tools=None,
         return _text_of(messages[0].content)
 
     lines = [f"System: {instructions}"] if instructions else []
+    notes = memory_prompt() if instructions else ""
+    if notes:
+        lines.append(f"System: {notes}")
     for m in messages:
         label = _ROLE_LABELS.get(m.role, m.role.capitalize())
         text = _text_of(m.content)
