@@ -121,6 +121,38 @@ def format_call(name: str, arguments: str) -> str:
     return f"<tool_call>{body}</tool_call>"
 
 
+# DeepSeek sometimes answers in its own markup instead of <tool_call>.
+_DSML = r"｜+\s*DSML\s*｜+\s*"
+_CALLS = r"(?:tool_calls|function_calls|calls)"
+_DSML_BLOCK = re.compile(rf"<{_DSML}{_CALLS}>(.*?)</{_DSML}{_CALLS}>\s*$", re.S)
+_DSML_INVOKE = re.compile(
+    rf'<{_DSML}invoke\s+name="([^"]+)"\s*>(.*?)</{_DSML}invoke>', re.S)
+_DSML_PARAM = re.compile(
+    rf'<{_DSML}parameter\s+name="([^"]+)"(?:\s+string="(true|false)")?\s*>'
+    rf"(.*?)</{_DSML}parameter>", re.S)
+
+
+def _from_dsml(text: str) -> str:
+    """Rewrite a trailing DSML block as <tool_call> blocks."""
+    block = _DSML_BLOCK.search(text)
+    if not block:
+        return text
+    calls = []
+    for name, body in _DSML_INVOKE.findall(block.group(1)):
+        args = {}
+        for key, is_string, value in _DSML_PARAM.findall(body):
+            if is_string == "false":
+                try:
+                    value = json.loads(value)
+                except ValueError:
+                    return text
+            args[key] = value
+        # "<" is escaped so an argument containing a tag can't end the block
+        data = json.dumps({"name": name, "arguments": args}).replace("<", "\\u003c")
+        calls.append(f"<tool_call>{data}</tool_call>")
+    return text[:block.start()] + "\n".join(calls) if calls else text
+
+
 def parse_tool_calls(text: str, tools) -> tuple[str, list]:
     """Split a reply into (content, tool_calls).
 
@@ -129,7 +161,7 @@ def parse_tool_calls(text: str, tools) -> tuple[str, list]:
     reply untouched.
     """
     known = {f["name"] for f in _functions(tools)}
-    rest, calls = text.rstrip(), []
+    rest, calls = _from_dsml(text).rstrip(), []
     while rest.endswith("</tool_call>"):
         start = rest.rfind("<tool_call>")
         match = _BLOCK.fullmatch(rest[start:]) if start >= 0 else None

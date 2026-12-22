@@ -8,6 +8,7 @@ text output back into OpenAI response/stream objects.
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
 from typing import Iterable, List
@@ -16,6 +17,42 @@ from deepseek.client import RESPONSE, THINK
 
 from .schemas import ChatMessage
 from .tools import format_call, parse_tool_calls, tool_instructions
+
+# DeepSeek's web chat rejects long input. Its exact limit isn't published, so
+# these are conservative defaults you can tune in .env.
+MAX_PROMPT_CHARS = int(os.getenv("MAX_PROMPT_CHARS", "80000"))
+MAX_RESULT_CHARS = int(os.getenv("MAX_RESULT_CHARS", "20000"))
+
+
+def _clip(text: str, limit: int) -> str:
+    """Keep the start and end of an over-long text and say what was cut."""
+    if len(text) <= limit:
+        return text
+    note = (f"\n[... {len(text) - limit} characters cut to fit. Read a smaller "
+            "part, such as a line range, if you need it ...]\n")
+    keep = max(limit - len(note), 0)
+    return text[:keep * 3 // 4] + note + text[len(text) - keep // 4:]
+
+
+def _fit(lines: list, budget: int) -> list:
+    """Drop the oldest turns, then clip the longest, until under budget.
+    The first line (instructions) and the latest question are kept."""
+    size = lambda: sum(len(x) + 2 for x in lines)
+    while size() > budget:
+        last_user = max((i for i, x in enumerate(lines) if x.startswith("User:")),
+                        default=len(lines) - 1)
+        old = [i for i in range(1, last_user) if not lines[i].startswith("System:")]
+        if not old:
+            break
+        del lines[old[0]]
+    while size() > budget:
+        i = max(range(len(lines)), key=lambda n: len(lines[n]))
+        target = max(len(lines[i]) - (size() - budget), 2000)
+        if target >= len(lines[i]):
+            break
+        lines[i] = _clip(lines[i], target)
+    return lines
+
 
 _ROLE_LABELS = {"system": "System", "user": "User", "assistant": "Assistant"}
 
@@ -55,13 +92,13 @@ def messages_to_prompt(messages: List[ChatMessage], tools=None,
         if m.role == "tool":
             label = f"Tool result ({m.tool_call_id})"
             # a result must not be able to smuggle in a tool call
-            text = text.replace("<tool_call>", "[tool_call]")
+            text = _clip(text.replace("<tool_call>", "[tool_call]"), MAX_RESULT_CHARS)
         for call in m.tool_calls or []:
             fn = call["function"]
             text += "\n" + format_call(fn["name"], fn["arguments"])
         lines.append(f"{label}: {text}")
     lines.append("Assistant:")
-    return "\n\n".join(lines)
+    return "\n\n".join(_fit(lines, MAX_PROMPT_CHARS))
 
 
 def _now() -> int:
