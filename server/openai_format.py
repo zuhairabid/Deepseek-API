@@ -97,6 +97,8 @@ def messages_to_prompt(messages: List[ChatMessage], tools=None,
             fn = call["function"]
             text += "\n" + format_call(fn["name"], fn["arguments"])
         lines.append(f"{label}: {text}")
+    if instructions:
+        lines.append("System: Answer, or end with a <tool_call> block and stop there.")
     lines.append("Assistant:")
     return "\n\n".join(_fit(lines, MAX_PROMPT_CHARS))
 
