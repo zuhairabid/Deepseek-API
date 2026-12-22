@@ -40,7 +40,9 @@ from .config import (
     resolve_model_type,
 )
 from .openai_format import (
+    buffered_stream,
     completion_response,
+    tool_completion,
     messages_to_prompt,
     stream_chunks,
     stream_error,
@@ -119,7 +121,8 @@ async def chat_completions(req: ChatCompletionRequest):
     # A thread's model is fixed when it's created, so on resume we ignore `model`
     # (the OpenAI SDK always sends one) and let the existing thread's model stand.
     model_type = None if req.conversation_id else resolve_model_type(req.model)
-    prompt = messages_to_prompt(req.messages)
+    prompt = messages_to_prompt(req.messages, req.tools, req.tool_choice)
+    use_tools = bool(req.tools) and req.tool_choice != "none"
 
     try:
         # Off the event loop: get_client() uses Playwright's sync API, which
@@ -130,7 +133,7 @@ async def chat_completions(req: ChatCompletionRequest):
     except Exception as e:  # session/login failure
         return _error(f"Failed to initialise DeepSeek session: {e}")
 
-    if req.stream:
+    if req.stream and not use_tools:
         # Open the thread before responding, so failures here (bad session,
         # DeepSeek errors) still get a real HTTP status instead of a 200 stream.
         try:
@@ -164,5 +167,11 @@ async def chat_completions(req: ChatCompletionRequest):
     except Exception as e:
         return _error(f"DeepSeek request failed: {e}")
 
-    return completion_response(req.model, reply.text, prompt, reply.conversation_id,
-                               reply.reasoning)
+    if not use_tools:
+        return completion_response(req.model, reply.text, prompt,
+                                   reply.conversation_id, reply.reasoning)
+    resp = tool_completion(req.model, reply.text, prompt, req.tools,
+                           reply.conversation_id, reply.reasoning)
+    if req.stream:
+        return StreamingResponse(buffered_stream(resp), media_type="text/event-stream")
+    return resp

@@ -15,6 +15,7 @@ from typing import Iterable, List
 from deepseek.client import RESPONSE, THINK
 
 from .schemas import ChatMessage
+from .tools import format_call, parse_tool_calls, tool_instructions
 
 _ROLE_LABELS = {"system": "System", "user": "User", "assistant": "Assistant"}
 
@@ -32,20 +33,30 @@ def _text_of(content) -> str:
     return "\n".join(parts)
 
 
-def messages_to_prompt(messages: List[ChatMessage]) -> str:
+def messages_to_prompt(messages: List[ChatMessage], tools=None,
+                       tool_choice=None) -> str:
     """Flatten a chat history into a single prompt DeepSeek can answer.
 
     A lone user message is sent verbatim. Multi-turn / system-prompted
     conversations are serialised with role labels and a trailing 'Assistant:'
     cue so the model continues in the right voice.
     """
-    if len(messages) == 1 and messages[0].role == "user":
+    instructions = tool_instructions(tools, tool_choice)
+    if not instructions and len(messages) == 1 and messages[0].role == "user":
         return _text_of(messages[0].content)
 
-    lines = []
+    lines = [f"System: {instructions}"] if instructions else []
     for m in messages:
         label = _ROLE_LABELS.get(m.role, m.role.capitalize())
-        lines.append(f"{label}: {_text_of(m.content)}")
+        text = _text_of(m.content)
+        if m.role == "tool":
+            label = f"Tool result ({m.tool_call_id})"
+            # a result must not be able to smuggle in a tool call
+            text = text.replace("<tool_call>", "[tool_call]")
+        for call in m.tool_calls or []:
+            fn = call["function"]
+            text += "\n" + format_call(fn["name"], fn["arguments"])
+        lines.append(f"{label}: {text}")
     lines.append("Assistant:")
     return "\n\n".join(lines)
 
@@ -135,4 +146,32 @@ def stream_error(message: str, err_type: str = "server_error") -> Iterable[str]:
     """SSE lines reporting a failure after the stream has started."""
     err = {"error": {"message": message, "type": err_type}}
     yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
+    yield "data: [DONE]\n\n"
+
+
+def tool_completion(model: str, text: str, prompt: str, tools,
+                    conversation_id: str = None, reasoning: str = "") -> dict:
+    """completion_response(), with any tool calls pulled out of the text."""
+    content, calls = parse_tool_calls(text, tools)
+    resp = completion_response(model, content, prompt, conversation_id, reasoning)
+    if calls:
+        choice = resp["choices"][0]
+        choice["message"]["content"] = content or None
+        choice["message"]["tool_calls"] = calls
+        choice["finish_reason"] = "tool_calls"
+    return resp
+
+
+def buffered_stream(resp: dict) -> Iterable[str]:
+    """Send a finished completion as SSE. Used when tools are on, because the
+    whole reply is needed before we know whether it is a tool call."""
+    choice = resp["choices"][0]
+    delta = dict(choice["message"])
+    if delta.get("tool_calls"):
+        delta["tool_calls"] = [{"index": i, **c} for i, c in enumerate(delta["tool_calls"])]
+    base = {k: resp[k] for k in ("id", "created", "model", "conversation_id")}
+    base["object"] = "chat.completion.chunk"
+    for d, finish in ((delta, None), ({}, choice["finish_reason"])):
+        frame = {**base, "choices": [{"index": 0, "delta": d, "finish_reason": finish}]}
+        yield f"data: {json.dumps(frame, ensure_ascii=False)}\n\n"
     yield "data: [DONE]\n\n"

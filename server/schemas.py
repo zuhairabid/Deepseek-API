@@ -14,6 +14,8 @@ class ChatMessage(BaseModel):
     # content is a plain string, or a list of parts (OpenAI vision-style). We only
     # read text parts; non-text parts are ignored.
     content: Union[str, List[dict], None] = None
+    tool_calls: Optional[List[dict]] = None   # on assistant messages
+    tool_call_id: Optional[str] = None        # on tool results
 
 
 class ChatCompletionRequest(BaseModel):
@@ -31,3 +33,5 @@ class ChatCompletionRequest(BaseModel):
     top_p: Optional[float] = None
     max_tokens: Optional[int] = None
     user: Optional[str] = None
+    tools: Optional[List[dict]] = None
+    tool_choice: Union[str, dict, None] = None

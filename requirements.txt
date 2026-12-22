@@ -8,4 +8,5 @@ python-dotenv>=1.0      # load credentials from .env
 wasmtime>=21.0          # runs DeepSeek's PoW WASM module (deepseek/pow.py)
 
 # --- Examples only ---
-openai>=1.0             # used by examples/06_server_openai_sdk.py
+openai>=1.0             # mcp_agent.py and examples
+mcp>=1.6,<2              # mcp_agent.py; 2.x lacks the FastMCP import MetaTrader uses
