@@ -41,7 +41,10 @@ def messages_to_prompt(messages: List[ChatMessage], tools=None,
     conversations are serialised with role labels and a trailing 'Assistant:'
     cue so the model continues in the right voice.
     """
-    instructions = tool_instructions(tools, tool_choice)
+    # what tool retrieval matches on: the latest questions and calls
+    asked = [_text_of(m.content) for m in messages if m.role == "user"][-3:]
+    called = [c["function"]["name"] for m in messages for c in m.tool_calls or []]
+    instructions = tool_instructions(tools, tool_choice, " ".join(asked + called[-5:]))
     if not instructions and len(messages) == 1 and messages[0].role == "user":
         return _text_of(messages[0].content)
 

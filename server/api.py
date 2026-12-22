@@ -62,6 +62,12 @@ install_rate_limit(
 _client: DeepSeekClient | None = None
 _client_lock = threading.Lock()
 
+# Set once DeepSeek rejects the login. Clients retry 5xx errors, so without this
+# every retry would hit DeepSeek again with a dead session.
+_signed_out = False
+_SIGNED_OUT_MESSAGE = ("DeepSeek signed this session out. Log in again with "
+                       "`python -m deepseek.auth`, then restart the server.")
+
 
 def get_client() -> DeepSeekClient:
     """Build (once) the shared client and its signed-in session.
@@ -87,6 +93,11 @@ log = logging.getLogger("uvicorn.error")
 
 
 def _error(message: str, status: int = 500, err_type: str = "server_error"):
+    global _signed_out
+    if "INVALID_TOKEN" in message:
+        _signed_out = True
+        message, status, err_type = _SIGNED_OUT_MESSAGE, 401, "authentication_error"
+        log.error(message)
     if status >= 500:
         # print the cause (and traceback) here too: some clients only show "500"
         log.error(message, exc_info=True)
@@ -115,6 +126,9 @@ def list_models():
 
 @app.post("/v1/chat/completions")
 async def chat_completions(req: ChatCompletionRequest):
+    if _signed_out:
+        return _error(_SIGNED_OUT_MESSAGE, status=401, err_type="authentication_error")
+
     if not req.messages:
         return _error("`messages` must not be empty", status=400, err_type="invalid_request_error")
 
